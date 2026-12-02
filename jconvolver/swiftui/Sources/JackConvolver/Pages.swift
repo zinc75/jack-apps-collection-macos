@@ -41,29 +41,72 @@ struct HomeView: View {
             }
             if !model.recents.isEmpty {
                 SettingsGroup("Récentes") {
-                    ForEach(model.recents, id: \.self) { url in
-                        HStack(spacing: 4) {
-                            Button { model.open(url) } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(url.lastPathComponent).fontWeight(.medium)
-                                    Text(url.deletingLastPathComponent().path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.leading, 14).padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            // Off the list only: the file stays where it is.
-                            Button { model.forgetRecent(url) } label: { Image(systemName: "trash") }
-                                .buttonStyle(.borderless).foregroundStyle(.secondary).padding(.trailing, 12)
-                                .help("Retirer de la liste (le fichier n'est pas supprimé)")
-                        }
+                    // One block for the group: the rows are told apart by their own look, not by lines between them.
+                    VStack(spacing: 2) {
+                        ForEach(model.recents, id: \.self) { RecentRow(url: $0) }
                     }
+                    .padding(6)
                 }
                 Button("Vider la liste") { model.clearRecents() }
                     .buttonStyle(.link).font(.callout).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// A configuration opened lately. Under the pointer a soft fill and a chevron that says it opens; the one of this window has a
+/// thin mark of the accent at its edge.
+private struct RecentRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.appAccentColor) private var accent
+    let url: URL
+    @State private var hovered = false
+
+    var body: some View {
+        let current = model.fileURL?.standardizedFileURL == url.standardizedFileURL
+        let lit = hovered && !current
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return HStack(spacing: 4) {
+            Button { model.open(url) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(url.lastPathComponent).fontWeight(current ? .semibold : .medium)
+                        Text(url.deletingLastPathComponent().path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 12)
+                    if current { Text("en cours").font(.caption).foregroundStyle(accent) }
+                    // Its room is always there, so that nothing moves when it appears.
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                        .opacity(lit ? 1 : 0).offset(x: lit ? 0 : -3).frame(width: 12)
+                        .accessibilityHidden(true)
+                }
+                .padding(.leading, 14).padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(current ? [.isSelected] : [])
+            // Off the list only: the file stays where it is.
+            Button { model.forgetRecent(url) } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless).foregroundStyle(.secondary).padding(.horizontal, 8)
+                .help("Retirer de la liste (le fichier n'est pas supprimé)")
+        }
+        .background {
+            if current {
+                shape.fill(LinearGradient(colors: [accent.opacity(0.10), accent.opacity(0)], startPoint: .leading, endPoint: .trailing))
+            } else {
+                shape.fill(Color.primary.opacity(lit ? 0.055 : 0))
+            }
+        }
+        .overlay(alignment: .leading) {
+            Capsule().fill(accent).frame(width: 3).padding(.vertical, 9).padding(.leading, 4).opacity(current ? 1 : 0)
+        }
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.18), value: hovered)
+        .animation(.easeOut(duration: 0.2), value: current)
+        #if DEBUG
+        // JACKCONVOLVER_HOVER=recent draws the other configurations as under the pointer, for a screenshot.
+        .onAppear { if !current && ProcessInfo.processInfo.environment["JACKCONVOLVER_HOVER"] == "recent" { hovered = true } }
+        #endif
     }
 }
 

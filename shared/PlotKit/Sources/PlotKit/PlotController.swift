@@ -271,7 +271,9 @@ public struct PlotToolbarContent: ToolbarContent {
     }
 
     @ToolbarContentBuilder private var trailingPart: some ToolbarContent {
-        if includesInspectorControls { PlotInspectorToolbarContent(controller: controller, labels: labels, reservedWidth: reservedInspectorWidth) }
+        if includesInspectorControls {
+            PlotInspectorToolbarContent(controller: controller, labels: labels, reservedWidth: reservedInspectorWidth, accent: accent)
+        }
     }
 
     private func modeButton(_ mode: PlotMode, _ symbol: String, _ help: String) -> some View {
@@ -288,11 +290,14 @@ public struct PlotInspectorToolbarContent: ToolbarContent {
     let controller: PlotController
     var labels: PlotLabels
     var reservedWidth: CGFloat
+    var accent: Color
 
-    public init(controller: PlotController, labels: PlotLabels = PlotLabels(), reservedWidth: CGFloat = 0) {
+    /// - Parameter accent: the accent of the application, for the button of the inspector while the panel is open.
+    public init(controller: PlotController, labels: PlotLabels = PlotLabels(), reservedWidth: CGFloat = 0, accent: Color = .accentColor) {
         self.controller = controller
         self.labels = labels
         self.reservedWidth = reservedWidth
+        self.accent = accent
     }
 
     @ToolbarContentBuilder private var gap: some ToolbarContent {
@@ -330,8 +335,10 @@ public struct PlotInspectorToolbarContent: ToolbarContent {
             // The button of the inspector goes to the right of its area, the help stays at the left.
             if #available(macOS 26.0, *) { ToolbarSpacer(.flexible, placement: .primaryAction) } else { gap }
             ToolbarItem(placement: .primaryAction) {
-                Button { controller.showsInspector.toggle() } label: { Label(labels.inspector, systemImage: "sidebar.trailing") }
-                    .help(labels.inspector)
+                Toggle(isOn: Binding(get: { controller.showsInspector }, set: { controller.showsInspector = $0 })) {
+                    Label(labels.inspector, systemImage: "sidebar.trailing")
+                }
+                .toggleStyle(.button).tint(accent).help(labels.inspector)
             }
         }
     }

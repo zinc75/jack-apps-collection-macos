@@ -67,6 +67,8 @@ struct ContentView: View {
             // shows a page, JACKCONVOLVER_AUTORUN starts the engine.
             // Only the first window: another one, opened by hand, must not do it all again.
             let env = model.hub.sessions.first === model ? ProcessInfo.processInfo.environment : [:]
+            // JACKCONVOLVER_RECENTS=<file.conf>:<file.conf> puts files in the list of the recent ones, for a screenshot.
+            for path in (env["JACKCONVOLVER_RECENTS"] ?? "").split(separator: ":") { model.hub.remember(URL(fileURLWithPath: String(path))) }
             if let path = env["JACKCONVOLVER_OPEN"] { model.open(URL(fileURLWithPath: path)) }
             if let page = env["JACKCONVOLVER_PAGE"].flatMap(Page.init(rawValue:)) { model.page = page }
             if env["JACKCONVOLVER_VIEW"] == "table" { model.viewMode = .table }
@@ -138,7 +140,8 @@ struct ContentView: View {
             let env = ProcessInfo.processInfo.environment
             guard let path = env["JACKCONVOLVER_SNAPSHOT"] else { return }
             try? await Task.sleep(for: .seconds(env["JACKCONVOLVER_SNAPSHOT_DELAY"].flatMap(Double.init) ?? 5))
-            if let window = NSApp.windows.first(where: { $0.isVisible }) {
+            // A window with a title bar: the icon of the menu bar is a visible window too.
+            if let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }) {
                 let size = env["JACKCONVOLVER_WINDOW"]?.split(separator: "x").compactMap { Double($0) }
                 if let size, size.count == 2 { window.setContentSize(NSSize(width: size[0], height: size[1])); try? await Task.sleep(for: .milliseconds(800)) }
                 NSApp.activate()
