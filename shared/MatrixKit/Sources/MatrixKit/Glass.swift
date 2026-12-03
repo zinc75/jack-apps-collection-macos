@@ -54,17 +54,16 @@ public struct BlockBackground: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let light = scheme == .light
         if #available(macOS 26, *), GlassSupport.enabled {
-            if appearsActive {
-                let shadowCaster = shape
-                    .fill(Color.windowFill)
-                    .shadow(color: .black.opacity((light ? 0.16 : 0.12) * 0.4), radius: (light ? 5 : 4) * 0.4, y: 1)
-                content
-                    .glassEffect(.regular.tint(light ? Color.lightGlassTint : Color.darkGlassTint), in: shape)
-                    .background { shadowCaster }
-                    .overlay { if light { shape.strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5) } }
-            } else {
-                content.background { InactiveGlassFill(shape: shape) }
-            }
+            // The content stays the same view whether the window has the focus or not: only what is around it changes. A
+            // content built again when the focus is lost was not drawn while a panel that blocks the application was up
+            // (the list of the recent files seemed to empty while one chose a file), and lost its state.
+            let shadowCaster = shape
+                .fill(Color.windowFill)
+                .shadow(color: .black.opacity((light ? 0.16 : 0.12) * 0.4), radius: (light ? 5 : 4) * 0.4, y: 1)
+            content
+                .glassEffect(appearsActive ? .regular.tint(light ? Color.lightGlassTint : Color.darkGlassTint) : .identity, in: shape)
+                .background { if appearsActive { shadowCaster } else { InactiveGlassFill(shape: shape) } }
+                .overlay { if appearsActive && light { shape.strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5) } }
         } else {
             let shadowCaster = shape
                 .fill(Color.windowFill)
