@@ -104,7 +104,7 @@ struct JackConvolverApp: App {
                     .environment(appearance)
                     .appAccent(appearance)
                     .focusedSceneValue(\.session, session)
-                    .frame(minWidth: 1070, minHeight: 830)
+                    .frame(minWidth: 1130, minHeight: 830)
             }
         }, defaultValue: { hub.sessionHub.defaultWindowID() })
         .defaultSize(width: 1180, height: 940)
