@@ -223,6 +223,10 @@ public final class PlayerModel {
     /// The buttons act: not when the window only watches a transport that another program drives.
     public var canCommand: Bool { isRunning && (mode == .independent || commandsTransport) }
     /// The command as a person would type it, for the "command line" sheet.
+    /// The JACK client of the player: the name JACK gave while the program runs, else the one it will ask for.
+    public var ownClientName: String {
+        runner?.clientName ?? settings.programName(number: currentNumber, of: listCount, session: sessionNumber)
+    }
     public var commandLine: String? { file.map { command(for: $0.url, frame: nil, number: currentNumber).display() } }
     /// A destination of the routing is connected twice over: several channels feed the same port.
     public var summedPorts: Set<String> { routing.summedPorts }

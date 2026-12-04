@@ -21,10 +21,6 @@ enum Plural {
         n == 1 ? "1 fichier" : "\(n) fichiers"
     }
 
-    static func inputs(_ n: Int) -> LocalizedStringKey {
-        n == 1 ? "1 entrée" : "\(n) entrées"
-    }
-
     static func fileAndChannels(_ name: String, _ n: Int) -> LocalizedStringKey {
         n == 1 ? "Fichier : \(name) · 1 voie" : "Fichier : \(name) · \(n) voies"
     }

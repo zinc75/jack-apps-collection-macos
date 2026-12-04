@@ -10,8 +10,10 @@ import SwiftUI
 /// the rows are the ports of the other clients, grouped by client. A channel can have several ports: the configuration file
 /// lists them, and jconvolver (with the 0004 patch) connects them all when it starts.
 struct ConnectionsView: View {
+    @Environment(\.appAccentColor) private var accent
     @Environment(AppModel.self) private var model
     @State private var collapsed: Set<String> = []
+    @State private var hover = MatrixHover()
 
     private static let nameWidth: CGFloat = 230, cellWidth: CGFloat = 44, headsHeight: CGFloat = 44
 
@@ -106,19 +108,20 @@ struct ConnectionsView: View {
     private enum Line: Identifiable {
         case client(JackPortClient)
         case absent
-        case port(name: String, full: String, isAbsent: Bool)
+        /// `client` is nil for a port that is absent.
+        case port(name: String, full: String, client: JackPortClient?)
 
         var id: String {
             switch self {
             case .client(let client): "client " + client.name
             case .absent: "absent"
-            case .port(_, let full, let isAbsent): (isAbsent ? "absent " : "port ") + full
+            case .port(_, let full, let client): (client == nil ? "absent " : "port ") + full
             }
         }
 
         var height: CGFloat {
             switch self {
-            case .client: 44
+            case .client: MatrixStyle.clientHeight
             // Both its lines can take two in the longer languages.
             case .absent: 62
             case .port: 31
@@ -131,12 +134,12 @@ struct ConnectionsView: View {
         for client in clients {
             lines.append(.client(client))
             if !collapsed.contains(client.name) {
-                lines += client.ports.map { .port(name: $0, full: client.fullName(of: $0), isAbsent: false) }
+                lines += client.ports.map { .port(name: $0, full: client.fullName(of: $0), client: client) }
             }
         }
         if !absentPorts.isEmpty {
             lines.append(.absent)
-            lines += absentPorts.map { .port(name: $0, full: $0, isAbsent: true) }
+            lines += absentPorts.map { .port(name: $0, full: $0, client: nil) }
         }
         return lines
     }
@@ -151,7 +154,9 @@ struct ConnectionsView: View {
     /// The column of the ports stays in place while the channels scroll beside it.
     private var matrix: some View {
         FrozenNamesMatrix(rows: lines, namesWidth: Self.nameWidth, cellsWidth: Self.cellWidth * CGFloat(channels.count),
-                          headsHeight: Self.headsHeight, rowHeight: { $0.height }) {
+                          headsHeight: Self.headsHeight, rowHeight: { $0.height },
+                          owner: MatrixOwner(name: model.ownClientName, detail: "\(channels.count)" + (side == .input ? "in" : "out"), color: accent),
+                          hover: hover, columnWidth: Self.cellWidth, look: look) {
             Text(side == .input ? "Ports JACK de source" : "Ports JACK de destination").font(.callout).foregroundStyle(.secondary)
                 .padding(.leading, 14)
         } heads: {
@@ -163,7 +168,7 @@ struct ConnectionsView: View {
         }
         .overlay(alignment: .topLeading) {
             if let graphNote, lines.isEmpty {
-                Text(graphNote).font(.callout).foregroundStyle(.secondary).padding(14).padding(.top, Self.headsHeight)
+                Text(graphNote).font(.callout).foregroundStyle(.secondary).padding(14).padding(.top, MatrixStyle.bandHeight + Self.headsHeight)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -177,10 +182,22 @@ struct ConnectionsView: View {
                 ChannelNumber(number: index + 1, warns: model.wiringSource?.connections(side, index).isEmpty ?? true)
                 Text(verbatim: name).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(name)
             }
+            .matrixHeadLight(hover, column: index)
         }
     }
 
-    private static let clientFill = Color.primary.opacity(0.06)
+    private func accent(of client: JackPortClient) -> Color {
+        MatrixStyle.accent(client: client.name, isCapture: side == .input && client.isSystem,
+                           isPlayback: side == .output && client.isSystem, bundleID: client.bundleID)
+    }
+
+    private func look(of line: Line) -> MatrixRowLook {
+        switch line {
+        case .client(let client): MatrixRowLook(client: client.name, isTitle: true, accent: accent(of: client))
+        case .absent: MatrixRowLook(isTitle: true)
+        case .port(_, _, let client): MatrixRowLook(client: client?.name, accent: client.map(accent))
+        }
+    }
 
     private func toggle(_ client: JackPortClient) {
         if collapsed.contains(client.name) { collapsed.remove(client.name) } else { collapsed.insert(client.name) }
@@ -190,24 +207,12 @@ struct ConnectionsView: View {
     @ViewBuilder private func name(of line: Line) -> some View {
         switch line {
         case .client(let client):
-            Button { toggle(client) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(collapsed.contains(client.name) ? -90 : 0)).frame(width: 12)
-                    BadgeView(client: client.name, isCapture: side == .input && client.isSystem, isPlayback: side == .output && client.isSystem,
-                              isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: displayName(client)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                        Text(client.ports.count == 1 ? "1 port" : "\(client.ports.count) ports").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(Self.clientFill)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            MatrixClientHeader(client: client.name, title: displayName(client),
+                               detail: Text(verbatim: "\(client.ports.count)" + (side == .input ? "out" : "in")),
+                               isCapture: side == .input && client.isSystem, isPlayback: side == .output && client.isSystem,
+                               isJackMoebiusMaster: client.isJackMoebiusMaster, bundleID: client.bundleID,
+                               isCollapsed: collapsed.contains(client.name),
+                               state: collapsed.contains(client.name) ? Text("replié") : Text("déplié")) { toggle(client) }
             .help(displayName(client))
         case .absent:
             HStack(spacing: 10) {
@@ -221,7 +226,6 @@ struct ConnectionsView: View {
             }
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(Self.clientFill)
         case .port(let name, let full, _):
             VStack(spacing: 0) {
                 Divider()
@@ -239,16 +243,17 @@ struct ConnectionsView: View {
         switch line {
         case .client(let client):
             // The whole line opens and closes the client.
-            Self.clientFill.contentShape(Rectangle()).onTapGesture { toggle(client) }
+            Color.clear.contentShape(Rectangle()).onTapGesture { toggle(client) }
         case .absent:
-            Self.clientFill
-        case .port(_, let full, _):
+            Color.clear
+        case .port(_, let full, let client):
             VStack(spacing: 0) {
                 Divider()
                 ColumnStrip(count: channels.count, width: Self.cellWidth) { index in
                     WireLED(isOn: model.wiringSource?.connections(side, index).contains(full) ?? false) {
                         model.toggleWire(side, channel: index, port: full)
                     }
+                    .matrixPoint(hover, row: line.id, client: client?.name ?? "", column: index)
                 }
                 .frame(maxHeight: .infinity)
             }

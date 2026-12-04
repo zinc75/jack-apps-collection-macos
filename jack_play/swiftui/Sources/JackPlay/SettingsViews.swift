@@ -126,8 +126,10 @@ struct AccentLED: View {
 
 /// Which input port of the graph each channel of the file feeds: one column per channel, the destinations by client in rows.
 struct OutputsView: View {
+    @Environment(\.appAccentColor) private var accent
     @Environment(AppModel.self) private var model
     @State private var collapsed: Set<String> = []
+    @State private var hover = MatrixHover()
 
     private static let nameWidth: CGFloat = 220, cellWidth: CGFloat = 40, headsHeight: CGFloat = 40
 
@@ -150,7 +152,7 @@ struct OutputsView: View {
                 if model.graph.destinations.isEmpty {
                     Text("Aucune entrée audio dans le graphe JACK.").foregroundStyle(.secondary)
                 } else {
-                    matrix(file).frame(height: min(420, matrixHeight)).blockBackground()
+                    matrix(file).frame(height: min(420 + MatrixStyle.bandHeight, matrixHeight)).blockBackground()
                 }
                 hint(file)
                 SettingsGroup("Branchement") {
@@ -169,29 +171,29 @@ struct OutputsView: View {
     /// A row of the matrix: a client that can be closed, or one of its ports.
     private enum Line: Identifiable {
         case client(JackDestinationClient)
-        case port(name: String, full: String)
+        case port(name: String, full: String, client: JackDestinationClient)
 
         var id: String {
             switch self {
             case .client(let client): "client " + client.name
-            case .port(_, let full): "port " + full
+            case .port(_, let full, _): "port " + full
             }
         }
 
         var height: CGFloat {
-            if case .client = self { 44 } else { 31 }
+            if case .client = self { MatrixStyle.clientHeight } else { 31 }
         }
     }
 
     private var lines: [Line] {
         model.graph.destinations.flatMap { client in
-            [Line.client(client)] + (collapsed.contains(client.name) ? [] : client.ports.map { .port(name: $0, full: client.fullName(of: $0)) })
+            [Line.client(client)] + (collapsed.contains(client.name) ? [] : client.ports.map { .port(name: $0, full: client.fullName(of: $0), client: client) })
         }
     }
 
     /// What the matrix needs to show everything: the header, a row for each client and for each port that is shown.
     private var matrixHeight: CGFloat {
-        lines.reduce(Self.headsHeight) { $0 + $1.height }
+        lines.reduce(MatrixStyle.bandHeight + Self.headsHeight) { $0 + $1.height }
     }
 
     private func monoOnBothSides() {
@@ -204,11 +206,14 @@ struct OutputsView: View {
     private func matrix(_ file: OpenFile) -> some View {
         let n = file.info.channels
         return FrozenNamesMatrix(rows: lines, namesWidth: Self.nameWidth, cellsWidth: Self.cellWidth * CGFloat(n),
-                                 headsHeight: Self.headsHeight, rowHeight: { $0.height }) {
+                                 headsHeight: Self.headsHeight, rowHeight: { $0.height },
+                                 owner: MatrixOwner(name: model.player.ownClientName, detail: "\(n)out", color: accent), hover: hover,
+                                 columnWidth: Self.cellWidth, look: look) {
             Text("Ports JACK de destination").font(.callout).foregroundStyle(.secondary).padding(.leading, 14)
         } heads: {
             ColumnStrip(count: n, width: Self.cellWidth) { channel in
                 ChannelNumber(number: channel + 1, warns: model.player.routing.isUnconnected(channel: channel))
+                    .matrixHeadLight(hover, column: channel)
             }
         } name: { line in
             name(of: line)
@@ -218,7 +223,16 @@ struct OutputsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private static let clientFill = Color.primary.opacity(0.06)
+    private func accent(of client: JackDestinationClient) -> Color {
+        MatrixStyle.accent(client: client.name, isPlayback: client.isPlayback, bundleID: client.bundleID)
+    }
+
+    private func look(of line: Line) -> MatrixRowLook {
+        switch line {
+        case .client(let client): MatrixRowLook(client: client.name, isTitle: true, accent: accent(of: client))
+        case .port(_, _, let client): MatrixRowLook(client: client.name, accent: accent(of: client))
+        }
+    }
 
     private func toggle(_ client: JackDestinationClient) {
         if collapsed.contains(client.name) { collapsed.remove(client.name) } else { collapsed.insert(client.name) }
@@ -228,25 +242,12 @@ struct OutputsView: View {
     @ViewBuilder private func name(of line: Line) -> some View {
         switch line {
         case .client(let client):
-            Button { toggle(client) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(collapsed.contains(client.name) ? -90 : 0)).frame(width: 12)
-                    BadgeView(client: client.name, isPlayback: client.isPlayback, isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: client.displayName).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                        Text(Plural.inputs(client.ports.count)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(Self.clientFill)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            MatrixClientHeader(client: client.name, title: client.displayName, detail: Text(verbatim: "\(client.ports.count)in"),
+                               isPlayback: client.isPlayback, isJackMoebiusMaster: client.isJackMoebiusMaster,
+                               bundleID: client.bundleID, isCollapsed: collapsed.contains(client.name),
+                               state: collapsed.contains(client.name) ? Text("replié") : Text("déplié")) { toggle(client) }
             .help(client.displayName)
-        case .port(let name, let full):
+        case .port(let name, let full, _):
             VStack(spacing: 0) {
                 Divider()
                 Text(verbatim: name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
@@ -263,14 +264,15 @@ struct OutputsView: View {
         switch line {
         case .client(let client):
             // The whole line opens and closes the client.
-            Self.clientFill.contentShape(Rectangle()).onTapGesture { toggle(client) }
-        case .port(_, let full):
+            Color.clear.contentShape(Rectangle()).onTapGesture { toggle(client) }
+        case .port(_, let full, let client):
             VStack(spacing: 0) {
                 Divider()
                 ColumnStrip(count: n, width: Self.cellWidth) { channel in
                     AccentLED(isOn: model.player.routing.contains(channel: channel, port: full)) {
                         model.player.toggle(channel: channel, port: full)
                     }
+                    .matrixPoint(hover, row: line.id, client: client.name, column: channel)
                 }
                 .frame(maxHeight: .infinity)
             }

@@ -28,10 +28,12 @@ struct LanesView: View {
 }
 
 struct LanesBlock: View {
+    @Environment(\.appAccentColor) private var accent
     let direction: LinkDirection
     @Environment(AppModel.self) private var model
     @State private var collapsed: Set<String> = []
     @State private var showsChannels = false
+    @State private var hover = MatrixHover()
 
     private static let nameWidth: CGFloat = 220, cellWidth: CGFloat = 40, headsHeight: CGFloat = 40
 
@@ -72,7 +74,7 @@ struct LanesBlock: View {
             if clients.isEmpty {
                 Text(direction == .receive ? "Aucune entrée audio dans le graphe JACK." : "Aucune sortie audio dans le graphe JACK.").foregroundStyle(.secondary)
             } else {
-                matrix(clients: clients, channels: channels, wiring: wiring, differences: differences).frame(height: min(400, height(clients))).blockBackground()
+                matrix(clients: clients, channels: channels, wiring: wiring, differences: differences).frame(height: min(400 + MatrixStyle.bandHeight, height(clients))).blockBackground()
             }
             hint(channels: channels, wiring: wiring, differences: differences)
         }
@@ -91,36 +93,37 @@ struct LanesBlock: View {
     /// A row of the matrix: a client that can be closed, or one of its ports.
     private enum Line: Identifiable {
         case client(JackPortClient)
-        case port(name: String, full: String)
+        case port(name: String, full: String, client: JackPortClient)
 
         var id: String {
             switch self {
             case .client(let client): "client " + client.name
-            case .port(_, let full): "port " + full
+            case .port(_, let full, _): "port " + full
             }
         }
 
         var height: CGFloat {
-            if case .client = self { 44 } else { 31 }
+            if case .client = self { MatrixStyle.clientHeight } else { 31 }
         }
     }
 
     private func lines(_ clients: [JackPortClient]) -> [Line] {
         clients.flatMap { client in
-            [Line.client(client)] + (collapsed.contains(client.name) ? [] : client.ports.map { .port(name: $0, full: client.fullName(of: $0)) })
+            [Line.client(client)] + (collapsed.contains(client.name) ? [] : client.ports.map { .port(name: $0, full: client.fullName(of: $0), client: client) })
         }
     }
 
     /// What the matrix needs to show everything.
     private func height(_ clients: [JackPortClient]) -> CGFloat {
-        lines(clients).reduce(Self.headsHeight) { $0 + $1.height }
+        lines(clients).reduce(MatrixStyle.bandHeight + Self.headsHeight) { $0 + $1.height }
     }
 
     /// The column of the ports stays in place while the channels scroll beside it.
     private func matrix(clients: [JackPortClient], channels: [Int], wiring: ChannelWiring, differences: WiringDifferences) -> some View {
         let portName = direction == .receive ? "out" : "in"
         return FrozenNamesMatrix(rows: lines(clients), namesWidth: Self.nameWidth, cellsWidth: Self.cellWidth * CGFloat(channels.count),
-                                 headsHeight: Self.headsHeight, rowHeight: { $0.height }) {
+                                 headsHeight: Self.headsHeight, rowHeight: { $0.height },
+                                 owner: owner(channels: channels.count), hover: hover, columnWidth: Self.cellWidth, look: look) {
             Text(direction == .receive ? "Ports JACK de destination" : "Ports JACK de source").font(.callout).foregroundStyle(.secondary)
                 .padding(.leading, 14)
         } heads: {
@@ -130,6 +133,7 @@ struct LanesBlock: View {
                     ChannelNumber(number: channel, warns: (wiring.ports[channel] ?? []).isEmpty)
                     Text(verbatim: "\(portName)_\(channel)").font(.system(size: 9.5)).foregroundStyle(.secondary)
                 }
+                .matrixHeadLight(hover, column: index)
             }
         } name: { line in
             name(of: line)
@@ -139,7 +143,25 @@ struct LanesBlock: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private static let clientFill = Color.primary.opacity(0.06)
+    /// The program the channels belong to, under the name it has in JACK.
+    private func owner(channels: Int) -> MatrixOwner {
+        let controller = model.controller
+        return direction == .receive
+            ? MatrixOwner(name: controller.receiver.runningSettings?.clientName ?? controller.receiver.settings.clientName, detail: "\(channels)out", color: accent)
+            : MatrixOwner(name: controller.sender.runningSettings?.clientName ?? controller.sender.settings.clientName, detail: "\(channels)in", color: accent)
+    }
+
+    private func accent(of client: JackPortClient) -> Color {
+        MatrixStyle.accent(client: client.name, isCapture: direction == .send && client.isSystem,
+                           isPlayback: direction == .receive && client.isSystem, bundleID: client.bundleID)
+    }
+
+    private func look(of line: Line) -> MatrixRowLook {
+        switch line {
+        case .client(let client): MatrixRowLook(client: client.name, isTitle: true, accent: accent(of: client))
+        case .port(_, _, let client): MatrixRowLook(client: client.name, accent: accent(of: client))
+        }
+    }
 
     private func toggle(_ client: JackPortClient) {
         if collapsed.contains(client.name) { collapsed.remove(client.name) } else { collapsed.insert(client.name) }
@@ -149,26 +171,14 @@ struct LanesBlock: View {
     @ViewBuilder private func name(of line: Line) -> some View {
         switch line {
         case .client(let client):
-            Button { toggle(client) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(collapsed.contains(client.name) ? -90 : 0)).frame(width: 12)
-                    BadgeView(client: client.name, isCapture: direction == .send && client.isSystem, isPlayback: direction == .receive && client.isSystem,
-                              isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: displayName(client)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                        Text(portCount(client.ports.count)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(Self.clientFill)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            MatrixClientHeader(client: client.name, title: displayName(client),
+                               detail: Text(verbatim: "\(client.ports.count)" + (direction == .receive ? "in" : "out")),
+                               isCapture: direction == .send && client.isSystem, isPlayback: direction == .receive && client.isSystem,
+                               isJackMoebiusMaster: client.isJackMoebiusMaster, bundleID: client.bundleID,
+                               isCollapsed: collapsed.contains(client.name),
+                               state: collapsed.contains(client.name) ? Text("replié") : Text("déplié")) { toggle(client) }
             .help(displayName(client))
-        case .port(let name, let full):
+        case .port(let name, let full, _):
             VStack(spacing: 0) {
                 Divider()
                 Text(verbatim: name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
@@ -185,8 +195,8 @@ struct LanesBlock: View {
         switch line {
         case .client(let client):
             // The whole line opens and closes the client.
-            Self.clientFill.contentShape(Rectangle()).onTapGesture { toggle(client) }
-        case .port(_, let full):
+            Color.clear.contentShape(Rectangle()).onTapGesture { toggle(client) }
+        case .port(_, let full, let client):
             VStack(spacing: 0) {
                 Divider()
                 ColumnStrip(count: channels.count, width: Self.cellWidth) { index in
@@ -196,6 +206,7 @@ struct LanesBlock: View {
                     AccentLED(isOn: wiring.contains(channel: channel, port: full), difference: difference) {
                         model.controller.toggleWire(direction, channel: channel, port: full)
                     }
+                    .matrixPoint(hover, row: line.id, client: client.name, column: index)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -205,10 +216,6 @@ struct LanesBlock: View {
     private func displayName(_ client: JackPortClient) -> String {
         guard client.isSystem else { return client.name }
         return direction == .receive ? "system (playback)" : "system (capture)"
-    }
-
-    private func portCount(_ n: Int) -> String {
-        n == 1 ? String(localized: "1 port") : String(localized: "\(n) ports")
     }
 
     private func hint(channels: [Int], wiring: ChannelWiring, differences: WiringDifferences) -> some View {
