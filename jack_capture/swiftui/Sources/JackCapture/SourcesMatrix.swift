@@ -9,6 +9,7 @@ import JackCaptureKit
 /// means the output feeds the channel; several in a column are added by JACK. It is the page of the
 /// channels; every click changes the settings at once.
 struct SourcesMatrix: View {
+    @Environment(\.appAccentColor) private var accent
     @Environment(RecorderModel.self) private var model
     @State private var collapsed: Set<String> = []
     /// The sources of the settings, as the matrix edits them.
@@ -205,7 +206,7 @@ struct SourcesMatrix: View {
             }
         }
         var isTitle: Bool { kind == .title }
-        var height: CGFloat { isTitle ? ClientHeader.height : 30 }
+        var height: CGFloat { isTitle ? MatrixStyle.clientHeight : 30 }
     }
 
     /// The visible rows, in order: for each client its title and, if open, its ports. Identified by the full
@@ -228,9 +229,7 @@ struct SourcesMatrix: View {
     }
 
     private func accent(of client: JackSourceClient) -> Color {
-        // The main colour of the application icon when there is one, else the colour of the name.
-        if let id = client.bundleID, let rgb = AppIcons.accent(forBundleID: id) { return rgb.color }
-        return BadgeStyle(client: client.name, kind: client.isCapture ? .capture : .client).bottom.color
+        MatrixStyle.accent(client: client.name, isCapture: client.isCapture, bundleID: client.bundleID)
     }
 
     private func showInputsBinding(_ client: JackSourceClient) -> Binding<Bool> {
@@ -270,7 +269,7 @@ struct SourcesMatrix: View {
             let height = min(cardHeight + bottomInset, available.height)
             let width = min(cardWidth, available.width)
             let viewportWidth = max(min(channelsWidth, width - portWidth - 2), 0)
-            let bodyHeight = max(height - Self.bandHeight - Self.headerHeight, 0)
+            let bodyHeight = max(height - MatrixStyle.bandHeight - Self.headerHeight, 0)
             VStack(spacing: 0) {
                 HStack(spacing: 0) { corner; topRegion(width: viewportWidth) }
                 HStack(spacing: 0) {
@@ -292,8 +291,6 @@ struct SourcesMatrix: View {
     private static let poof = AnyTransition.opacity.combined(with: .scale(scale: 0.8))
     /// Corner radius of the card of the matrix (16 for rounded corners).
     private static let cardRadius: CGFloat = 0
-    private static let bandHeight: CGFloat = 46
-    private static let strongRule = Color.primary.opacity(0.22)
 
     /// Width of the channels together: every column has the same width.
     private var channelsWidth: CGFloat { columnWidth * CGFloat(draft.channelCount) }
@@ -302,7 +299,7 @@ struct SourcesMatrix: View {
 
     /// Height of the whole card: the recorder band, the channel heads and the rows (all of fixed height).
     private var cardHeight: CGFloat {
-        let fixed = Self.bandHeight + Self.headerHeight
+        let fixed = MatrixStyle.bandHeight + Self.headerHeight
         return fixed + entries.reduce(0) { $0 + $1.height } + 1
     }
 
@@ -313,46 +310,27 @@ struct SourcesMatrix: View {
 
     // MARK: Corner and heads
 
-    /// The recorder in the JACK graph, which the channels feed: its icon closes the column of names, right
-    /// against the first channel.
+    /// The recorder in the JACK graph, which the channels feed.
+    private var owner: MatrixOwner { MatrixOwner(name: model.settings.jackClientName, detail: "\(draft.channelCount)in", color: accent) }
+
+    /// Its icon closes the column of names, right against the first channel.
     private var corner: some View {
-        let name = model.settings.jackClientName
-        return VStack(spacing: 0) {
-            BadgeView(client: name, size: 26)
-                .padding(.trailing, 12)
-                .frame(width: portWidth, height: Self.bandHeight, alignment: .trailing)
-                .overlay(alignment: .bottom) { Rectangle().fill(Self.strongRule).frame(height: 1) }
+        VStack(spacing: 0) {
+            MatrixOwnerCorner(owner, width: portWidth)
             Color.clear.frame(width: portWidth, height: Self.headerHeight)
-                .overlay(alignment: .bottom) { Rectangle().fill(Self.strongRule).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(MatrixStyle.strongRule).frame(height: 1) }
         }
         .frame(width: portWidth)
     }
 
-    /// The recorder band and the channel heads. They follow the horizontal scroll; the recorder's name stays
-    /// at the start of the channels.
+    /// The recorder's name and the channel heads. The heads follow the horizontal scroll; the name stays at the start of
+    /// the channels.
     private func topRegion(width: CGFloat) -> some View {
-        let name = model.settings.jackClientName
-        return ZStack(alignment: .topLeading) {
-            ScrollFollower(scroll: scroll, axis: .horizontal) {
-              VStack(spacing: 0) {
-                Color.clear.frame(width: channelsWidth, height: Self.bandHeight)
-                    .overlay(alignment: .bottom) { Rectangle().fill(Self.strongRule).frame(height: 1) }
-                    // The accent of the recorder, along the bottom of the band, over the channels only.
-                    .overlay(alignment: .bottomLeading) {
-                        Rectangle().fill(BadgeStyle(client: name).bottom.color).frame(width: channelsWidth, height: 3)
-                    }
-                headerCells
-              }
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(verbatim: "\(draft.channelCount)in")
-                    .font(.system(.caption, design: .rounded)).foregroundStyle(.secondary).monospacedDigit()
-            }
-            .padding(.leading, 2)
-            .frame(height: Self.bandHeight, alignment: .center)
+        VStack(alignment: .leading, spacing: 0) {
+            MatrixOwnerStrip(owner, scroll: scroll, channelsWidth: channelsWidth, width: width)
+            ScrollFollower(scroll: scroll, axis: .horizontal) { headerCells }
         }
-        .frame(width: width, height: Self.bandHeight + Self.headerHeight, alignment: .topLeading)
+        .frame(width: width, height: MatrixStyle.bandHeight + Self.headerHeight, alignment: .topLeading)
         .clipped()
     }
 
@@ -396,7 +374,7 @@ struct SourcesMatrix: View {
             }
         }
         .frame(width: channelsWidth, height: Self.headerHeight, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(Self.strongRule).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(MatrixStyle.strongRule).frame(height: 1) }
     }
 
     // MARK: Names
@@ -448,28 +426,33 @@ struct SourcesMatrix: View {
                 .frame(width: portWidth, height: entry.height, alignment: .trailing)
                 .overlay(alignment: .top) { Divider().opacity(0.5) }
             case .title:
-                ClientHeader(client: client, isCollapsed: collapsed.contains(client.name), width: portWidth,
-                             shownInputs: showInputs.contains(client.name) ? client.inputs.count : 0) {
+                MatrixClientHeader(client: client.name, title: client.displayName, detail: detail(of: client),
+                                   isCapture: client.isCapture, bundleID: client.bundleID, isAbsent: client.isAbsent,
+                                   isCollapsed: collapsed.contains(client.name),
+                                   state: collapsed.contains(client.name) ? Text("replié") : Text("déplié")) {
                     toggleCollapsed(client)
                 }
+                .frame(width: portWidth, height: entry.height)
                 // What the interface knows of the client: the application it stands for, if JackMoebius says so.
                 .help(client.bundleID.map { String(localized: "Application : \($0)") }
                       ?? (client.isCapture ? "" : String(localized: "Aucune application associée à ce client JACK.")))
-                .overlay(alignment: .top) { Rectangle().fill(Self.strongRule).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(MatrixStyle.strongRule).frame(height: 1) }
             }
         }
         // The row under the pointer, or the client it belongs to, is lit.
-        .background {
-            HoverReader(hover) { h in
-                let lit = entry.isTitle ? h.client == client.name : h.row == entry.id
-                Color.primary.opacity(lit ? (entry.isTitle ? 0.06 : 0.11) : 0).animation(.easeOut(duration: 0.15), value: lit)
-            }
-        }
+        .matrixNameLight(hover, row: entry.id, client: client.name, isTitle: entry.isTitle)
         // The accent bar of the client closes the column of names, on its right edge, against the first channel.
-        .overlay(alignment: .trailing) { Rectangle().fill(accent(of: client)).frame(width: 3) }
+        .matrixAccentBar(accent(of: client))
         .overlay(alignment: .bottom) {
-            if entry.isLast { Rectangle().fill(Self.strongRule).frame(height: 1) }
+            if entry.isLast { Rectangle().fill(MatrixStyle.strongRule).frame(height: 1) }
         }
+    }
+
+    /// What a client offers, under its name: the same writing as the boxes of the JackMate patchbay.
+    private func detail(of client: JackSourceClient) -> Text {
+        if client.isAbsent { return Text("absent").font(.caption).foregroundStyle(Color.alert) }
+        let inputs = showInputs.contains(client.name) ? client.inputs.count : 0
+        return Text(verbatim: "\(client.ports.count)out" + (inputs > 0 ? " · \(inputs)in" : ""))
     }
 
     // MARK: Dots
@@ -484,7 +467,7 @@ struct SourcesMatrix: View {
             .overlay(alignment: .topLeading) { columnRules }
             .overlay(alignment: .topLeading) { hoverVeil }
             // The names and the heads are not scroll views: the wheel over them is handed to the dots.
-            .background(WheelBridge(namesWidth: portWidth, headsHeight: Self.bandHeight + Self.headerHeight))
+            .background(WheelBridge(namesWidth: portWidth, headsHeight: MatrixStyle.bandHeight + Self.headerHeight))
         }
         .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { _, new in scroll.move(to: new) }
         .scrollBounceBehavior(.basedOnSize)
@@ -527,36 +510,18 @@ struct SourcesMatrix: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { toggleCollapsed(client) }
-                .overlay(alignment: .top) { Rectangle().fill(Self.strongRule).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(MatrixStyle.strongRule).frame(height: 1) }
             }
         }
         .overlay(alignment: .bottom) {
-            if entry.isLast { Rectangle().fill(Self.strongRule).frame(height: 1) }
+            if entry.isLast { Rectangle().fill(MatrixStyle.strongRule).frame(height: 1) }
         }
     }
 
     /// A faint veil over the row and the column of the point under the pointer.
     private var hoverVeil: some View {
-        var rows: [String: (y: CGFloat, height: CGFloat)] = [:]
-        var y: CGFloat = 0
-        for entry in entries { rows[entry.id] = (y, entry.height); y += entry.height }
-        let total = y, columnWidth = columnWidth, channelsWidth = channelsWidth
-        return HoverReader(hover) { h in
-            ZStack(alignment: .topLeading) {
-                if let id = h.row, let row = rows[id] {
-                    Rectangle().fill(Color.primary.opacity(0.05)).frame(width: channelsWidth, height: row.height).offset(y: row.y)
-                }
-                if let c = h.column, c < draftChannelCountForVeil {
-                    Rectangle().fill(Color.primary.opacity(0.05)).frame(width: columnWidth, height: total).offset(x: CGFloat(c) * columnWidth)
-                }
-            }
-            .animation(.easeOut(duration: 0.12), value: h.row)
-            .animation(.easeOut(duration: 0.12), value: h.column)
-            .allowsHitTesting(false)
-        }
+        MatrixHoverVeil(hover, rows: entries.map { ($0.id, $0.height) }, columns: draft.channelCount, columnWidth: columnWidth)
     }
-
-    private var draftChannelCountForVeil: Int { draft.channelCount }
 
     /// One hairline on the left of each channel column, over the whole height of the rows.
     private var columnRules: some View {
@@ -619,51 +584,4 @@ struct SourcesMatrix: View {
     }
 
     // MARK: Actions
-}
-
-/// The title of a client in the matrix, as the section headers of Finder's list view: no filled bar,
-/// a disclosure chevron, the badge and the name, a hairline underneath. Under the pointer only the
-/// chevron brightens.
-struct ClientHeader: View {
-    let client: JackSourceClient
-    let isCollapsed: Bool
-    let width: CGFloat
-    /// How many input ports are listed under the client (0: none, the count says "out" only).
-    var shownInputs = 0
-    let toggle: () -> Void
-    static let height: CGFloat = 46
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 8) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isHovered ? Color.primary : Color.secondary)
-                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                    .frame(width: 12)
-                BadgeView(client: client.name, isCapture: client.isCapture, size: 30, bundleID: client.bundleID)
-                    .opacity(client.isAbsent ? 0.45 : 1)
-                // Same layout as the boxes of the JackMate patchbay: the name, then what the client offers.
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: client.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    if client.isAbsent {
-                        Text("absent").font(.caption).foregroundStyle(Color.alert)
-                    } else {
-                        Text(verbatim: "\(client.ports.count)out" + (shownInputs > 0 ? " · \(shownInputs)in" : ""))
-                            .font(.system(.caption, design: .rounded))
-                            .foregroundStyle(.secondary).monospacedDigit()
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .frame(width: width, height: ClientHeader.height, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in withAnimation(.easeOut(duration: 0.12)) { isHovered = hovering } }
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityValue(isCollapsed ? Text("replié") : Text("déplié"))
-    }
 }
