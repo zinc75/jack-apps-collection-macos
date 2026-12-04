@@ -187,7 +187,7 @@ struct OutputsView: View {
                     Text("Ports JACK de destination").font(.callout).foregroundStyle(.secondary)
                         .padding(.leading, 14).frame(width: Self.nameWidth, alignment: .leading)
                     ForEach(0..<n, id: \.self) { channel in
-                        ChannelNumber(number: channel + 1, warns: player.routing.channels[channel].isEmpty).frame(width: Self.cellWidth)
+                        ChannelNumber(number: channel + 1, warns: player.routing.isUnconnected(channel: channel)).frame(width: Self.cellWidth)
                     }
                 }
                 .frame(width: width, height: 40, alignment: .leading)

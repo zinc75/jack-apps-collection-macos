@@ -47,6 +47,12 @@ public struct ChannelRouting: Codable, Equatable, Sendable {
     /// Channels with at least one destination.
     public var connectedChannels: Int { channels.filter { !$0.isEmpty }.count }
 
+    /// Whether a channel goes nowhere. A channel that the routing does not have goes nowhere either: while a file is being
+    /// closed or replaced, a view can still ask about a channel of the one before.
+    public func isUnconnected(channel: Int) -> Bool {
+        !channels.indices.contains(channel) || channels[channel].isEmpty
+    }
+
     /// Whether a channel goes to a port.
     public func contains(channel: Int, port: String) -> Bool {
         channels.indices.contains(channel) && channels[channel].contains(port)

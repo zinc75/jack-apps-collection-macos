@@ -24,6 +24,14 @@ final class ChannelRoutingTests: XCTestCase {
         XCTAssertEqual(DefaultRouting.make(channels: 2, playbackPorts: []).connectedChannels, 0)
     }
 
+    func testAChannelTheRoutingDoesNotHaveGoesNowhere() {
+        let r = ChannelRouting(channels: [["a:in"], []])
+        XCTAssertFalse(r.isUnconnected(channel: 0))
+        XCTAssertTrue(r.isUnconnected(channel: 1))
+        XCTAssertTrue(r.isUnconnected(channel: 2))
+        XCTAssertTrue(ChannelRouting.empty(channels: 0).isUnconnected(channel: 31))
+    }
+
     func testRoutingIsResizedForAnotherNumberOfChannels() {
         let r = ChannelRouting(channels: [["a:in"], ["b:in"], ["c:in"]])
         XCTAssertEqual(r.resized(to: 2).channels, [["a:in"], ["b:in"]])
