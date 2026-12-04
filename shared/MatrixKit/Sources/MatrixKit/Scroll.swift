@@ -68,7 +68,8 @@ public enum TextWidth {
 }
 
 /// Lets the frozen panes (the names on the left, the heads on top) scroll the matrix: it finds the scroll view
-/// of the dots it sits in, and hands it the wheel events that happen over the panes.
+/// of the dots it sits in, and hands it the wheel events that happen over the panes. An event that cannot move the
+/// matrix is left to what is around it (a page that scrolls).
 public struct WheelBridge: NSViewRepresentable {
     let namesWidth: CGFloat
     let headsHeight: CGFloat
@@ -124,11 +125,14 @@ public struct WheelBridge: NSViewRepresentable {
             let k: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
             let clip = scrollView.contentView
             guard let document = scrollView.documentView else { return event }
-            var origin = clip.bounds.origin
+            let from = clip.bounds.origin
+            var origin = from
             origin.x -= event.scrollingDeltaX * k
             origin.y -= event.scrollingDeltaY * k * (document.isFlipped ? 1 : -1)
             origin.x = min(max(origin.x, 0), max(document.frame.width - clip.bounds.width, 0))
             origin.y = min(max(origin.y, 0), max(document.frame.height - clip.bounds.height, 0))
+            let isVertical = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX)
+            guard abs(isVertical ? origin.y - from.y : origin.x - from.x) > 0.01 else { return event }
             clip.scroll(to: origin)
             scrollView.reflectScrolledClipView(clip)
             return nil
