@@ -33,7 +33,7 @@ struct LanesBlock: View {
     @State private var collapsed: Set<String> = []
     @State private var showsChannels = false
 
-    private static let nameWidth: CGFloat = 220, cellWidth: CGFloat = 40
+    private static let nameWidth: CGFloat = 220, cellWidth: CGFloat = 40, headsHeight: CGFloat = 40
 
     var body: some View {
         let controller = model.controller
@@ -88,71 +88,116 @@ struct LanesBlock: View {
         return Binding(get: { controller.sender.settings.channels }, set: { controller.sender.settings.channels = $0 })
     }
 
-    private func height(_ clients: [JackPortClient]) -> CGFloat {
-        clients.reduce(CGFloat(40)) { $0 + 44 + (collapsed.contains($1.name) ? 0 : CGFloat($1.ports.count) * 31) }
+    /// A row of the matrix: a client that can be closed, or one of its ports.
+    private enum Line: Identifiable {
+        case client(JackPortClient)
+        case port(name: String, full: String)
+
+        var id: String {
+            switch self {
+            case .client(let client): "client " + client.name
+            case .port(_, let full): "port " + full
+            }
+        }
+
+        var height: CGFloat {
+            if case .client = self { 44 } else { 31 }
+        }
     }
 
+    private func lines(_ clients: [JackPortClient]) -> [Line] {
+        clients.flatMap { client in
+            [Line.client(client)] + (collapsed.contains(client.name) ? [] : client.ports.map { .port(name: $0, full: client.fullName(of: $0)) })
+        }
+    }
+
+    /// What the matrix needs to show everything.
+    private func height(_ clients: [JackPortClient]) -> CGFloat {
+        lines(clients).reduce(Self.headsHeight) { $0 + $1.height }
+    }
+
+    /// The column of the ports stays in place while the channels scroll beside it.
     private func matrix(clients: [JackPortClient], channels: [Int], wiring: ChannelWiring, differences: WiringDifferences) -> some View {
-        let controller = model.controller
-        let width = Self.nameWidth + Self.cellWidth * CGFloat(channels.count)
         let portName = direction == .receive ? "out" : "in"
-        return GeometryReader { geometry in
-            ScrollView([.horizontal, .vertical]) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 0) {
-                        Text(direction == .receive ? "Ports JACK de destination" : "Ports JACK de source").font(.callout).foregroundStyle(.secondary)
-                            .padding(.leading, 14).frame(width: Self.nameWidth, alignment: .leading)
-                        ForEach(channels, id: \.self) { channel in
-                            VStack(spacing: 2) {
-                                ChannelNumber(number: channel, warns: (wiring.ports[channel] ?? []).isEmpty)
-                                Text(verbatim: "\(portName)_\(channel)").font(.system(size: 9.5)).foregroundStyle(.secondary)
-                            }
-                            .frame(width: Self.cellWidth)
-                        }
+        return FrozenNamesMatrix(rows: lines(clients), namesWidth: Self.nameWidth, cellsWidth: Self.cellWidth * CGFloat(channels.count),
+                                 headsHeight: Self.headsHeight, rowHeight: { $0.height }) {
+            Text(direction == .receive ? "Ports JACK de destination" : "Ports JACK de source").font(.callout).foregroundStyle(.secondary)
+                .padding(.leading, 14)
+        } heads: {
+            ColumnStrip(count: channels.count, width: Self.cellWidth) { index in
+                let channel = channels[index]
+                VStack(spacing: 2) {
+                    ChannelNumber(number: channel, warns: (wiring.ports[channel] ?? []).isEmpty)
+                    Text(verbatim: "\(portName)_\(channel)").font(.system(size: 9.5)).foregroundStyle(.secondary)
+                }
+            }
+        } name: { line in
+            name(of: line)
+        } cells: { line in
+            cells(of: line, channels: channels, wiring: wiring, differences: differences)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private static let clientFill = Color.primary.opacity(0.06)
+
+    private func toggle(_ client: JackPortClient) {
+        if collapsed.contains(client.name) { collapsed.remove(client.name) } else { collapsed.insert(client.name) }
+    }
+
+    /// The part of a row that stays on the left.
+    @ViewBuilder private func name(of line: Line) -> some View {
+        switch line {
+        case .client(let client):
+            Button { toggle(client) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(collapsed.contains(client.name) ? -90 : 0)).frame(width: 12)
+                    BadgeView(client: client.name, isCapture: direction == .send && client.isSystem, isPlayback: direction == .receive && client.isSystem,
+                              isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: displayName(client)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+                        Text(portCount(client.ports.count)).font(.caption).foregroundStyle(.secondary)
                     }
-                    .frame(width: width, height: 40, alignment: .leading)
-                    ForEach(clients) { client in
-                        let open = !collapsed.contains(client.name)
-                        Button {
-                            if open { collapsed.insert(client.name) } else { collapsed.remove(client.name) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 0 : -90)).frame(width: 12)
-                                BadgeView(client: client.name, isCapture: direction == .send && client.isSystem, isPlayback: direction == .receive && client.isSystem,
-                                          isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(verbatim: displayName(client)).fontWeight(.semibold)
-                                    Text(portCount(client.ports.count)).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 6)
-                            .frame(width: width, alignment: .leading)
-                            .background(Color.primary.opacity(0.06))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if open {
-                            ForEach(client.ports, id: \.self) { port in
-                                let full = client.fullName(of: port)
-                                Divider().frame(width: width)
-                                HStack(spacing: 0) {
-                                    Text(verbatim: port).font(.system(size: 12.5)).lineLimit(1)
-                                        .padding(.leading, 30).frame(width: Self.nameWidth, alignment: .leading)
-                                    ForEach(channels, id: \.self) { channel in
-                                        let difference: AccentLED.Difference = differences.missing.contains(channel: channel, port: full) ? .removedElsewhere
-                                            : differences.foreign.contains(channel: channel, port: full) ? .madeElsewhere : .none
-                                        AccentLED(isOn: wiring.contains(channel: channel, port: full), difference: difference) {
-                                            controller.toggleWire(direction, channel: channel, port: full)
-                                        }
-                                    }
-                                }
-                                .frame(width: width, height: 30, alignment: .leading)
-                            }
-                        }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(Self.clientFill)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(displayName(client))
+        case .port(let name, let full):
+            VStack(spacing: 0) {
+                Divider()
+                Text(verbatim: name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+                    .padding(.leading, 30).padding(.trailing, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .help(full)
+            }
+        }
+    }
+
+    /// The part of a row that scrolls with the channels.
+    @ViewBuilder private func cells(of line: Line, channels: [Int], wiring: ChannelWiring, differences: WiringDifferences) -> some View {
+        switch line {
+        case .client(let client):
+            // The whole line opens and closes the client.
+            Self.clientFill.contentShape(Rectangle()).onTapGesture { toggle(client) }
+        case .port(_, let full):
+            VStack(spacing: 0) {
+                Divider()
+                ColumnStrip(count: channels.count, width: Self.cellWidth) { index in
+                    let channel = channels[index]
+                    let difference: AccentLED.Difference = differences.missing.contains(channel: channel, port: full) ? .removedElsewhere
+                        : differences.foreign.contains(channel: channel, port: full) ? .madeElsewhere : .none
+                    AccentLED(isOn: wiring.contains(channel: channel, port: full), difference: difference) {
+                        model.controller.toggleWire(direction, channel: channel, port: full)
                     }
                 }
-                .frame(minWidth: geometry.size.width, alignment: .leading)
+                .frame(maxHeight: .infinity)
             }
         }
     }

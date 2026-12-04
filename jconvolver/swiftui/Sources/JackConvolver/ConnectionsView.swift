@@ -13,7 +13,7 @@ struct ConnectionsView: View {
     @Environment(AppModel.self) private var model
     @State private var collapsed: Set<String> = []
 
-    private static let nameWidth: CGFloat = 230, cellWidth: CGFloat = 44
+    private static let nameWidth: CGFloat = 230, cellWidth: CGFloat = 44, headsHeight: CGFloat = 44
 
     var body: some View {
         if model.wiringSource == nil {
@@ -75,6 +75,10 @@ struct ConnectionsView: View {
                 .fixedSize()
                 .help("Efface les branchements, ou remet chaque voie sur le port du même numéro de la carte son.")
             }
+            // With the absent ports to show, the matrix has no room for what is said about the graph: it goes above it.
+            if let graphNote, !lines.isEmpty {
+                Text(graphNote).font(.callout).foregroundStyle(.secondary)
+            }
             matrix.frame(maxHeight: .infinity).blockBackground()
             hint
         }
@@ -98,106 +102,156 @@ struct ConnectionsView: View {
         return Array(Set(named).subtracting(known)).sorted()
     }
 
+    /// A row of the matrix: a client that can be closed, the head of the ports that are absent, or a port.
+    private enum Line: Identifiable {
+        case client(JackPortClient)
+        case absent
+        case port(name: String, full: String, isAbsent: Bool)
+
+        var id: String {
+            switch self {
+            case .client(let client): "client " + client.name
+            case .absent: "absent"
+            case .port(_, let full, let isAbsent): (isAbsent ? "absent " : "port ") + full
+            }
+        }
+
+        var height: CGFloat {
+            switch self {
+            case .client: 44
+            // Both its lines can take two in the longer languages.
+            case .absent: 62
+            case .port: 31
+            }
+        }
+    }
+
+    private var lines: [Line] {
+        var lines: [Line] = []
+        for client in clients {
+            lines.append(.client(client))
+            if !collapsed.contains(client.name) {
+                lines += client.ports.map { .port(name: $0, full: client.fullName(of: $0), isAbsent: false) }
+            }
+        }
+        if !absentPorts.isEmpty {
+            lines.append(.absent)
+            lines += absentPorts.map { .port(name: $0, full: $0, isAbsent: true) }
+        }
+        return lines
+    }
+
+    /// Why no other application shows, if none does.
+    private var graphNote: LocalizedStringKey? {
+        if !model.jack.isConnected { return "JACK n'est pas démarré : les ports des autres applications apparaîtront dès qu'il l'est." }
+        guard clients.isEmpty else { return nil }
+        return side == .input ? "Aucune sortie audio dans le graphe JACK." : "Aucune entrée audio dans le graphe JACK."
+    }
+
+    /// The column of the ports stays in place while the channels scroll beside it.
     private var matrix: some View {
-        let width = Self.nameWidth + Self.cellWidth * CGFloat(channels.count)
-        return GeometryReader { geometry in
-        ScrollView([.horizontal, .vertical]) {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                Section {
-                    if !model.jack.isConnected {
-                        Text("JACK n'est pas démarré : les ports des autres applications apparaîtront dès qu'il l'est.")
-                            .font(.callout).foregroundStyle(.secondary).padding(14)
-                    } else if clients.isEmpty {
-                        Text(side == .input ? "Aucune sortie audio dans le graphe JACK." : "Aucune entrée audio dans le graphe JACK.")
-                            .font(.callout).foregroundStyle(.secondary).padding(14)
-                    }
-                    ForEach(clients) { client in clientRows(client, width: width) }
-                    if !absentPorts.isEmpty { absentRows(width: width) }
-                } header: {
-                    header(width: width)
-                }
-            }
-            // At the top left, not centred in what is left of the block.
-            .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .topLeading)
-        }
-        }
-    }
-
-    private func header(width: CGFloat) -> some View {
-        HStack(spacing: 0) {
+        FrozenNamesMatrix(rows: lines, namesWidth: Self.nameWidth, cellsWidth: Self.cellWidth * CGFloat(channels.count),
+                          headsHeight: Self.headsHeight, rowHeight: { $0.height }) {
             Text(side == .input ? "Ports JACK de source" : "Ports JACK de destination").font(.callout).foregroundStyle(.secondary)
-                .padding(.leading, 14).frame(width: Self.nameWidth, alignment: .leading)
-            ForEach(channels, id: \.self) { index in
-                let name = model.wiringSource?.portName(side, index) ?? ""
-                VStack(spacing: 2) {
-                    ChannelNumber(number: index + 1, warns: model.wiringSource?.connections(side, index).isEmpty ?? true)
-                    Text(verbatim: name).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(name)
-                }
-                .frame(width: Self.cellWidth)
+                .padding(.leading, 14)
+        } heads: {
+            heads
+        } name: { line in
+            name(of: line)
+        } cells: { line in
+            cells(of: line)
+        }
+        .overlay(alignment: .topLeading) {
+            if let graphNote, lines.isEmpty {
+                Text(graphNote).font(.callout).foregroundStyle(.secondary).padding(14).padding(.top, Self.headsHeight)
             }
         }
-        .frame(width: width, height: 44, alignment: .leading)
-        .background(Color.windowFill)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .id(side)
     }
 
-    private func clientRows(_ client: JackPortClient, width: CGFloat) -> some View {
-        let open = !collapsed.contains(client.name)
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                if open { collapsed.insert(client.name) } else { collapsed.remove(client.name) }
-            } label: {
+    private var heads: some View {
+        ColumnStrip(count: channels.count, width: Self.cellWidth) { index in
+            let name = model.wiringSource?.portName(side, index) ?? ""
+            VStack(spacing: 2) {
+                ChannelNumber(number: index + 1, warns: model.wiringSource?.connections(side, index).isEmpty ?? true)
+                Text(verbatim: name).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(name)
+            }
+        }
+    }
+
+    private static let clientFill = Color.primary.opacity(0.06)
+
+    private func toggle(_ client: JackPortClient) {
+        if collapsed.contains(client.name) { collapsed.remove(client.name) } else { collapsed.insert(client.name) }
+    }
+
+    /// The part of a row that stays on the left.
+    @ViewBuilder private func name(of line: Line) -> some View {
+        switch line {
+        case .client(let client):
+            Button { toggle(client) } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 0 : -90)).frame(width: 12)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(collapsed.contains(client.name) ? -90 : 0)).frame(width: 12)
                     BadgeView(client: client.name, isCapture: side == .input && client.isSystem, isPlayback: side == .output && client.isSystem,
                               isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(verbatim: displayName(client)).fontWeight(.semibold)
+                        Text(verbatim: displayName(client)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
                         Text(client.ports.count == 1 ? "1 port" : "\(client.ports.count) ports").font(.caption).foregroundStyle(.secondary)
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .frame(width: width, alignment: .leading)
-                .background(Color.primary.opacity(0.06))
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(Self.clientFill)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if open {
-                ForEach(client.ports, id: \.self) { port in portRow(name: port, full: client.fullName(of: port), width: width) }
-            }
-        }
-    }
-
-    private func absentRows(width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+            .help(displayName(client))
+        case .absent:
             HStack(spacing: 10) {
                 Image(systemName: "questionmark.circle").foregroundStyle(.secondary).frame(width: 28)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Absents du graphe JACK").fontWeight(.semibold)
                     Text("Ports du fichier dont l'application ne tourne pas").font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer()
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14).padding(.vertical, 6)
-            .frame(width: width, alignment: .leading)
-            .background(Color.primary.opacity(0.06))
-            ForEach(absentPorts, id: \.self) { full in portRow(name: full, full: full, width: width) }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(Self.clientFill)
+        case .port(let name, let full, _):
+            VStack(spacing: 0) {
+                Divider()
+                Text(verbatim: name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+                    .padding(.leading, 30).padding(.trailing, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .help(full)
+            }
         }
     }
 
-    private func portRow(name: String, full: String, width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            Divider().frame(width: width)
-            HStack(spacing: 0) {
-                Text(verbatim: name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
-                    .padding(.leading, 30).frame(width: Self.nameWidth, alignment: .leading)
-                ForEach(channels, id: \.self) { index in
+    /// The part of a row that scrolls with the channels.
+    @ViewBuilder private func cells(of line: Line) -> some View {
+        switch line {
+        case .client(let client):
+            // The whole line opens and closes the client.
+            Self.clientFill.contentShape(Rectangle()).onTapGesture { toggle(client) }
+        case .absent:
+            Self.clientFill
+        case .port(_, let full, _):
+            VStack(spacing: 0) {
+                Divider()
+                ColumnStrip(count: channels.count, width: Self.cellWidth) { index in
                     WireLED(isOn: model.wiringSource?.connections(side, index).contains(full) ?? false) {
                         model.toggleWire(side, channel: index, port: full)
                     }
                 }
+                .frame(maxHeight: .infinity)
             }
-            .frame(width: width, height: 30, alignment: .leading)
         }
     }
 

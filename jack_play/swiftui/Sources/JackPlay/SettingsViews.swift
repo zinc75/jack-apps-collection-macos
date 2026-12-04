@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppearanceKit
+import JackBridge
 import JackPlayKit
 import MatrixKit
 import SwiftUI
@@ -128,7 +129,7 @@ struct OutputsView: View {
     @Environment(AppModel.self) private var model
     @State private var collapsed: Set<String> = []
 
-    private static let nameWidth: CGFloat = 220, cellWidth: CGFloat = 40
+    private static let nameWidth: CGFloat = 220, cellWidth: CGFloat = 40, headsHeight: CGFloat = 40
 
     var body: some View {
         let player = model.player
@@ -165,9 +166,32 @@ struct OutputsView: View {
         }
     }
 
+    /// A row of the matrix: a client that can be closed, or one of its ports.
+    private enum Line: Identifiable {
+        case client(JackDestinationClient)
+        case port(name: String, full: String)
+
+        var id: String {
+            switch self {
+            case .client(let client): "client " + client.name
+            case .port(_, let full): "port " + full
+            }
+        }
+
+        var height: CGFloat {
+            if case .client = self { 44 } else { 31 }
+        }
+    }
+
+    private var lines: [Line] {
+        model.graph.destinations.flatMap { client in
+            [Line.client(client)] + (collapsed.contains(client.name) ? [] : client.ports.map { .port(name: $0, full: client.fullName(of: $0)) })
+        }
+    }
+
     /// What the matrix needs to show everything: the header, a row for each client and for each port that is shown.
     private var matrixHeight: CGFloat {
-        model.graph.destinations.reduce(CGFloat(40)) { $0 + 44 + (collapsed.contains($1.name) ? 0 : CGFloat($1.ports.count) * 31) }
+        lines.reduce(Self.headsHeight) { $0 + $1.height }
     }
 
     private func monoOnBothSides() {
@@ -176,61 +200,80 @@ struct OutputsView: View {
         model.player.setRouting(ChannelRouting(channels: [Array(ports.prefix(2))]))
     }
 
+    /// The column of the ports stays in place while the channels scroll beside it.
     private func matrix(_ file: OpenFile) -> some View {
-        let player = model.player
         let n = file.info.channels
-        let width = Self.nameWidth + Self.cellWidth * CGFloat(n)
-        return GeometryReader { geometry in
-        ScrollView([.horizontal, .vertical]) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    Text("Ports JACK de destination").font(.callout).foregroundStyle(.secondary)
-                        .padding(.leading, 14).frame(width: Self.nameWidth, alignment: .leading)
-                    ForEach(0..<n, id: \.self) { channel in
-                        ChannelNumber(number: channel + 1, warns: player.routing.isUnconnected(channel: channel)).frame(width: Self.cellWidth)
-                    }
-                }
-                .frame(width: width, height: 40, alignment: .leading)
-                ForEach(model.graph.destinations) { client in
-                    let open = !collapsed.contains(client.name)
-                    Button {
-                        if open { collapsed.insert(client.name) } else { collapsed.remove(client.name) }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(open ? 0 : -90)).frame(width: 12)
-                            BadgeView(client: client.name, isPlayback: client.isPlayback, isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(verbatim: client.displayName).fontWeight(.semibold)
-                                Text(Plural.inputs(client.ports.count)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                        .frame(width: width, alignment: .leading)
-                        .background(Color.primary.opacity(0.06))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if open {
-                        ForEach(client.ports, id: \.self) { port in
-                            let full = client.fullName(of: port)
-                            Divider().frame(width: width)
-                            HStack(spacing: 0) {
-                                Text(verbatim: port).font(.system(size: 12.5)).lineLimit(1)
-                                    .padding(.leading, 30).frame(width: Self.nameWidth, alignment: .leading)
-                                ForEach(0..<n, id: \.self) { channel in
-                                    AccentLED(isOn: player.routing.contains(channel: channel, port: full)) {
-                                        player.toggle(channel: channel, port: full)
-                                    }
-                                }
-                            }
-                            .frame(width: width, height: 30, alignment: .leading)
-                        }
-                    }
-                }
+        return FrozenNamesMatrix(rows: lines, namesWidth: Self.nameWidth, cellsWidth: Self.cellWidth * CGFloat(n),
+                                 headsHeight: Self.headsHeight, rowHeight: { $0.height }) {
+            Text("Ports JACK de destination").font(.callout).foregroundStyle(.secondary).padding(.leading, 14)
+        } heads: {
+            ColumnStrip(count: n, width: Self.cellWidth) { channel in
+                ChannelNumber(number: channel + 1, warns: model.player.routing.isUnconnected(channel: channel))
             }
-            .frame(minWidth: geometry.size.width, alignment: .leading)
+        } name: { line in
+            name(of: line)
+        } cells: { line in
+            cells(of: line, channels: n)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private static let clientFill = Color.primary.opacity(0.06)
+
+    private func toggle(_ client: JackDestinationClient) {
+        if collapsed.contains(client.name) { collapsed.remove(client.name) } else { collapsed.insert(client.name) }
+    }
+
+    /// The part of a row that stays on the left.
+    @ViewBuilder private func name(of line: Line) -> some View {
+        switch line {
+        case .client(let client):
+            Button { toggle(client) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(collapsed.contains(client.name) ? -90 : 0)).frame(width: 12)
+                    BadgeView(client: client.name, isPlayback: client.isPlayback, isJackMoebiusMaster: client.isJackMoebiusMaster, size: 28, bundleID: client.bundleID)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: client.displayName).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+                        Text(Plural.inputs(client.ports.count)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(Self.clientFill)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(client.displayName)
+        case .port(let name, let full):
+            VStack(spacing: 0) {
+                Divider()
+                Text(verbatim: name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
+                    .padding(.leading, 30).padding(.trailing, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .help(full)
+            }
+        }
+    }
+
+    /// The part of a row that scrolls with the channels.
+    @ViewBuilder private func cells(of line: Line, channels n: Int) -> some View {
+        switch line {
+        case .client(let client):
+            // The whole line opens and closes the client.
+            Self.clientFill.contentShape(Rectangle()).onTapGesture { toggle(client) }
+        case .port(_, let full):
+            VStack(spacing: 0) {
+                Divider()
+                ColumnStrip(count: n, width: Self.cellWidth) { channel in
+                    AccentLED(isOn: model.player.routing.contains(channel: channel, port: full)) {
+                        model.player.toggle(channel: channel, port: full)
+                    }
+                }
+                .frame(maxHeight: .infinity)
+            }
         }
     }
 
