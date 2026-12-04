@@ -11,18 +11,32 @@ struct RecordingView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
-                switch model.phase {
-                case .configuration: idle.containerRelativeFrame(.vertical, alignment: .center)
-                case .armed, .recording, .stopping: live
-                case .done: done
+            ZStack {
+                // The idle page is at least as high as the view: centred in it when short, scrolled from its top when taller.
+                if model.phase == .configuration { Color.clear.containerRelativeFrame(.vertical) }
+                VStack(spacing: 20) {
+                    switch model.phase {
+                    case .configuration: idle
+                    case .armed, .recording, .stopping: live
+                    case .done: done
+                    }
                 }
+                .padding(24)
+                .frame(maxWidth: 840)
             }
-            .padding(24)
-            .frame(maxWidth: 840)
             .frame(maxWidth: .infinity)
         }
         .softScrollEdges()
+        // Idle, running and done are three pages: each one opens at its top, not where the previous one was scrolled to.
+        .id(shownPage)
+    }
+
+    private var shownPage: Int {
+        switch model.phase {
+        case .configuration: 0
+        case .armed, .recording, .stopping: 1
+        case .done: 2
+        }
     }
 
     // MARK: nothing started
@@ -74,7 +88,8 @@ struct RecordingView: View {
                         }
                     }
                 }
-                .frame(maxWidth: 560)
+                // Meters in several columns need the width they have while recording.
+                .frame(maxWidth: MeterBars.automaticColumns(channels: model.settings.channels) > 1 ? .infinity : 560)
             }
         }
     }

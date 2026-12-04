@@ -3,7 +3,7 @@
 import SwiftUI
 
 /// One horizontal bar per channel with the peak it holds and a mark when it clipped, and a scale under it. From
-/// 17 channels the bars go in two columns, and they get thinner as channels are added.
+/// 17 channels the bars go in two columns and from 33 in four, and they get thinner as channels are added.
 public struct MeterBars: View {
     let meters: [ChannelMeter]
     let channels: Int
@@ -14,7 +14,7 @@ public struct MeterBars: View {
 
     /// `scale` places the levels, and the `scaleMarks` (dBFS) under the bars; `label` is read by VoiceOver.
     /// `columns`: how many columns the channels go in, when the application lays them out like another view (the lanes of a
-    /// waveform); nil puts them in two columns from 17 channels, and then the rows get thinner as channels are added.
+    /// waveform); nil takes `automaticColumns`, and then the rows get thinner as channels are added.
     public init(meters: [ChannelMeter], channels: Int, scale: any MeterScale, label: LocalizedStringKey,
                 scaleMarks: [Double] = [-50, -40, -30, -20, -10, -3, 0], columns: Int? = nil) {
         self.requestedColumns = columns
@@ -27,8 +27,24 @@ public struct MeterBars: View {
 
     private static let labelWidth: CGFloat = 30
 
+    /// The columns the channels go in when the application does not ask for a number: one up to 16 channels, two up
+    /// to 32, then four, so that 64 channels are seen at once.
+    public static func automaticColumns(channels: Int) -> Int { channels > 32 ? 4 : channels > 16 ? 2 : 1 }
+
+    /// The marks of the scale that get their figure: from the last one down, each one only if it stays `spacing` points
+    /// clear of the figure kept on its right. `centres` (increasing) and `widths` are those of the figures, in points.
+    static func marksWithFigure(centres: [CGFloat], widths: [CGFloat], spacing: CGFloat = 4) -> Set<Int> {
+        var kept: Set<Int> = []
+        var limit = CGFloat.infinity   // the left edge of the last figure kept
+        for i in centres.indices.reversed() where centres[i] + widths[i] / 2 + spacing <= limit {
+            kept.insert(i)
+            limit = centres[i] - widths[i] / 2
+        }
+        return kept
+    }
+
     private var count: Int { max(channels, meters.count) }
-    private var columns: Int { max(requestedColumns ?? (count > 16 ? 2 : 1), 1) }
+    private var columns: Int { max(requestedColumns ?? Self.automaticColumns(channels: count), 1) }
     private var rowsPerColumn: Int { (count + columns - 1) / columns }
     /// Rows get thinner as channels are added (as the rows of a column, when the columns are asked for).
     private var rowHeight: CGFloat {
@@ -77,15 +93,19 @@ public struct MeterBars: View {
                                  with: .color(Color(red: 0.94, green: 0.27, blue: 0.27)))
                 }
             }
-            // The scale, once under each column.
+            // The scale, once under each column: a tick for every mark, a figure where there is room for it.
+            let figures = scaleMarks.map { db in
+                context.resolve(Text(verbatim: db == 0 ? "0" : "\(Int(db))").font(.system(size: 9).monospacedDigit()).foregroundStyle(.secondary))
+            }
+            let offsets: [CGFloat] = scaleMarks.map { trackWidth * scale.fraction(db: $0) }
+            let withFigure = Self.marksWithFigure(centres: offsets, widths: figures.map { $0.measure(in: size).width })
             for column in 0..<columns {
                 let x0 = CGFloat(column) * (columnWidth + gap)
                 let y = CGFloat(rowsPerColumn) * rowHeight + 2
-                for db in scaleMarks {
-                    let x = x0 + trackX + trackWidth * scale.fraction(db: db)
+                for (i, offset) in offsets.enumerated() {
+                    let x = x0 + trackX + offset
                     context.fill(Path(CGRect(x: x - 0.25, y: y - 3, width: 0.5, height: 4)), with: .color(.secondary))
-                    context.draw(Text(verbatim: db == 0 ? "0" : "\(Int(db))").font(.system(size: 9).monospacedDigit()).foregroundStyle(.secondary),
-                                 at: CGPoint(x: x, y: y + 8), anchor: .center)
+                    if withFigure.contains(i) { context.draw(figures[i], at: CGPoint(x: x, y: y + 8), anchor: .center) }
                 }
             }
         }
